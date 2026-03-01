@@ -1,28 +1,34 @@
 # PID Roulette
 
-TUI roulette: spin a list of running processes, land on one, it blinks 3s then gets killed. Restart fixes everything.
+Terminal roulette, gamble with your running processes.  
+Spin the wheel, land on a PID, it blinks for 3 seconds… and then its gone.
 
-- **Space** – spin / spin again  
-- **q** – quit  
+## Controls
 
-**Linux / macOS**
+- **Space** > spin / spin again  
+- **q** > quit  
+- **s** > toggle settings menu
+
+---
+
+## Setup
+
+### Linux / macOS
+
 ```bash
-python -m venv .venv && pip install -r requirements.txt
-
-# then if you wanna run it:
+python -m venv .venv
 source .venv/bin/activate
-
-# run the python thing:
+pip install -r requirements.txt
 python pid_roulette.py
 ```
 
-**Windows** (untested as of writing this, i dont use windows)
-```powershell
-python -m venv .venv; pip install -r requirements.txt
-
-# then if you wanna run it:
+Windows (not tested)
+```bash
+python -m venv .venv
 .venv\Scripts\activate
-
-# run the python thing:
+pip install -r requirements.txt
 python pid_roulette.py
 ```
+
+Honestly use at your own risk. It does exactly what it says.
+allthough, all it takes is a restart to fix it, IF anything does go wrong. 
