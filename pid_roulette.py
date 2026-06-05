@@ -2,11 +2,11 @@
 import os
 import random
 import sys
+import time
 import psutil
 from rich.text import Text
 from rich.console import Group
 from rich.align import Align
-
 from textual.app import App, ComposeResult
 from textual.widgets import Static, Checkbox
 from textual.containers import Container, Vertical
@@ -44,63 +44,77 @@ def get_processes():
 class ProcessList(Static):
     BORDER_TOP = "[#475569]─[/][#64748b]─[/][#475569]─[/][#64748b]─[/]" * 18
     BORDER_SIDE = "[#475569]│[/]"
-    TITLE = "[bold #f1f5f9]PID[/] [bold #64748b]ROULETTE[/]"
+    TITLE      = "[bold #f1f5f9]PID[/] [bold #64748b]ROULETTE[/]"
 
-    list_offset = reactive(0)
-    spin_target = reactive(None)
-    spin_velocity = reactive(14.0)
-    landed_pid = reactive(None)
-    landed_name = reactive("")
-    blink_on = reactive(True)
-    spin_count = reactive(0)
-    state = reactive("idle")  # idle | spinning | landed | spin_again
+    list_offset   = reactive(0)
+    landed_pid    = reactive(None)
+    landed_name   = reactive("")
+    blink_on      = reactive(True)
+    spin_count    = reactive(0)
+    state         = reactive("idle")
+
+    TICK_SECONDS = 1 / 60
+    SPIN_SECONDS = 5
+    MIN_TURNS    = 4
+    MAX_TURNS    = 8
+    VISIBLE      = 15
 
     def __init__(self, processes=None, **kwargs):
         super().__init__(**kwargs)
-        self._processes = processes or get_processes()
-        if not self._processes:
-            self._processes = [(os.getpid(), "pid_roulette")]
-        random.shuffle(self._processes)
-        self._n = len(self._processes)
-        self._visible = 15
-        self._center = self._visible // 2
+        self._spin_started_at = time.monotonic()
+        self._spin_start_offset = 0
+        self._spin_steps = 0
+        self._last_step_count = 0
+        self._center_index = self.VISIBLE // 2
+        self._refill(processes)
 
     def on_mount(self) -> None:
-        self.set_interval(0.04, self._tick_spin)
+        self.set_interval(self.TICK_SECONDS, self._tick_spin)
         self.set_interval(0.2, self._tick_blink)
 
-    VEL_DECAY = 0.97
-    VEL_MIN = 0.05
-    LAND_VEL_MAX = 0.12
+    def start_spin(self) -> None:
+        if self.state not in ("idle", "spin_again"):
+            return
+        self.post_message(StateChanged("spinning"))
+        self.state = "spinning"
+        self._spin_started_at = time.monotonic()
+        target_index = random.randrange(0, self._n)
+        final_offset = (target_index - self._center_index) % self._n
+        self._spin_start_offset = self.list_offset
+        turns = random.randint(self.MIN_TURNS, self.MAX_TURNS)
+        offset_delta = (final_offset - self.list_offset) % self._n
+        self._spin_steps = turns * self._n + offset_delta
+        self._last_step_count = 0
+        self.refresh()
 
     def _tick_spin(self) -> None:
         if self.state != "spinning":
             return
-        self.spin_velocity *= self.VEL_DECAY
-        self.spin_velocity = max(self.VEL_MIN, self.spin_velocity)
-        acc = getattr(self, "_step_accumulator", 0.0) + self.spin_velocity
-        self._step_accumulator = acc
-        while acc >= 1.0:
-            acc -= 1.0
-            self._step_accumulator = acc
-            next_offset = (self.list_offset + 1) % self._n
-            if self.spin_velocity <= self.LAND_VEL_MAX:
-                self.list_offset = next_offset
-                self.spin_target = (next_offset + self._center) % self._n
-                self.landed_pid, self.landed_name = self._processes[self.spin_target]
-                self.spin_target = None
-                self.spin_velocity = 14.0
-                self.state = "landed_pause"
-                self.post_message(StateChanged("landed_pause"))
-                self.set_timer(2.0, self._reveal_landed)
-                return
-            self.list_offset = next_offset
+        progress = min((time.monotonic() - self._spin_started_at) / self.SPIN_SECONDS, 1.0)
+        step_count = int(self._ease_spin(progress) * self._spin_steps)
+        if step_count != self._last_step_count:
+            self.list_offset = (self._spin_start_offset + step_count) % self._n
+            self._last_step_count = step_count
+            self.refresh()
+        if progress >= 1.0:
+            self.list_offset = (self._spin_start_offset + self._spin_steps) % self._n
+            landed_index = (self.list_offset + self._center_index) % self._n
+            self.landed_pid, self.landed_name = self._processes[landed_index]
+            self.state = "landed_pause"
+            self.post_message(StateChanged("landed_pause"))
+            self.set_timer(2.0, self._reveal_landed)
+
+    @staticmethod
+    def _ease_spin(progress: float) -> float:
+        if progress < 0.5:
+            return 16 * progress ** 5
+        return 1 - (-2 * progress + 2) ** 5 / 2
 
     def _reveal_landed(self) -> None:
         self.state = "landed"
         self.post_message(StateChanged("landed"))
-        self.set_timer(1.0, lambda: self.post_message(LandedCountdown(2)))
-        self.set_timer(2.0, lambda: self.post_message(LandedCountdown(1)))
+        for delay, remaining in ((1.0, 2), (2.0, 1)):
+            self.set_timer(delay, lambda remaining=remaining: self.post_message(LandedCountdown(remaining)))
         self.set_timer(3.0, self._do_kill)
 
     def _tick_blink(self) -> None:
@@ -114,79 +128,62 @@ class ProcessList(Static):
             return
         if getattr(self.app, "kill_enabled", True):
             try:
-                p = psutil.Process(self.landed_pid)
-                p.kill()
+                psutil.Process(self.landed_pid).kill()
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
-        self.landed_pid = None
-        self.landed_name = ""
-        self.state = "spin_again"
+        self.landed_pid, self.landed_name, self.state = None, "", "spin_again"
         self.spin_count += 1
-        self._processes = get_processes()
-        if not self._processes:
-            self._processes = [(os.getpid(), "pid_roulette")]
-        random.shuffle(self._processes)
-        self._n = len(self._processes)
+        self._refill()
         self.post_message(StateChanged("spin_again"))
         self.refresh()
 
-    def start_spin(self) -> None:
-        if self.state not in ("idle", "spin_again"):
-            return
-        self.post_message(StateChanged("spinning"))
-        self.state = "spinning"
-        self.spin_target = None
-        self.spin_velocity = 14.0
-        self._step_accumulator = 0.0
-        self.list_offset = random.randrange(0, self._n)
-        self.refresh()
+    def _refill(self, processes=None):
+        procs = processes or get_processes()
+        if not procs:
+            procs = [(os.getpid(), "pid_roulette")]
+        random.shuffle(procs)
+        self._processes = procs
+        self._n = len(procs)
 
-    def _get_visible(self):
-        o = self.list_offset
-        n = self._n
-        vis = []
-        for i in range(self._visible):
-            idx = (o + i) % n
-            vis.append(self._processes[idx])
-        return vis
+    def _visible_slice(self):
+        o, n = self.list_offset, self._n
+        return [self._processes[(o + i) % n] for i in range(self.VISIBLE)]
 
-    def _center_line(self, content):
+    @staticmethod
+    def _center(content):
         return Align(content, align="center")
+
+    def _frame(self, *body):
+        t = Text.from_markup
+        return Group(
+            self._center(t(self.BORDER_TOP)),
+            self._center(t(self.BORDER_SIDE)),
+            self._center(t(self.TITLE)),
+            self._center(t(self.BORDER_SIDE)),
+            *body,
+            self._center(t(self.BORDER_SIDE)),
+            self._center(t(self.BORDER_TOP)),
+        )
 
     def render(self):
         if self.state == "landed" and self.landed_pid is not None:
             style = "#f1f5f9" if self.blink_on else "bold #b91c1c"
-            line = Text()
-            line.append(f"{self.landed_pid}  {self.landed_name}", style=style)
-            return Group(
-                self._center_line(Text.from_markup(self.BORDER_TOP)),
-                self._center_line(Text.from_markup(self.BORDER_SIDE)),
-                self._center_line(Text.from_markup(self.TITLE)),
-                self._center_line(Text.from_markup(self.BORDER_SIDE)),
-                self._center_line(line),
-                self._center_line(Text.from_markup(self.BORDER_SIDE)),
-                self._center_line(Text.from_markup(self.BORDER_TOP)),
-            )
+            landed_text = Text(f"{self.landed_pid}  {self.landed_name}", style=style)
+            return self._frame(self._center(landed_text))
 
         lines = []
-        lines.append(self._center_line(Text.from_markup(self.BORDER_TOP)))
-        lines.append(self._center_line(Text.from_markup(self.BORDER_SIDE)))
-        lines.append(self._center_line(Text.from_markup(self.TITLE)))
-        lines.append(self._center_line(Text.from_markup(self.BORDER_SIDE)))
-        visible = self._get_visible()
-        for i, (pid, name) in enumerate(visible):
-            if i == self._center:
-                line = Text()
-                line.append("▸ ", style="#64748b")
-                line.append(f"{pid}  {name}", style="bold #e2e8f0")
-                line.append(" ◂", style="#64748b")
+        for i, (pid, name) in enumerate(self._visible_slice()):
+            if i == self._center_index:
+                text = Text.assemble(
+                    ("▸ ", "#64748b"),
+                    (f"{pid}  {name}", "bold #e2e8f0"),
+                    (" ◂", "#64748b"),
+                )
             else:
-                dim = "#64748b" if abs(i - self._center) > 4 else "#94a3b8"
-                line = Text(f"{pid}  {name}", style=dim)
-            lines.append(self._center_line(line))
-        lines.append(self._center_line(Text.from_markup(self.BORDER_SIDE)))
-        lines.append(self._center_line(Text.from_markup(self.BORDER_TOP)))
-        return Group(*lines)
+                dim = "#64748b" if abs(i - self._center_index) > 4 else "#94a3b8"
+                text = Text(f"{pid}  {name}", style=dim)
+            lines.append(self._center(text))
+        return self._frame(*lines)
 
 
 class SettingsScreen(Screen):
