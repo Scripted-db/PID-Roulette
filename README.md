@@ -11,6 +11,18 @@ Spin the wheel, land on a PID, it blinks for 3 seconds… and then its gone.
 
 ---
 
+## Spin tuning values
+
+These live in `pid_roulette.py` on `ProcessList`:
+
+- `TICK_SECONDS = 1 / 60` > updates the spin about 60 times per second.
+- `SPIN_SECONDS = 5` > total time one spin takes, from start to landing.
+- `MIN_TURNS = 4` > minimum full loops through the process list before landing.
+- `MAX_TURNS = 8` > maximum full loops through the process list before landing.
+- `VISIBLE = 15` > number of process rows shown in the roulette window.
+
+---
+
 ## Setup
 
 ### Linux / macOS
