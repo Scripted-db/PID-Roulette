@@ -212,10 +212,12 @@ class SettingsScreen(Screen):
     def action_close(self) -> None:
         self.app.pop_screen()
 
-
+# imagine this as the like, main app area. it contains all the shit you see when you run it.
 class PIDRouletteApp(App):
+    FOOTER_TEXT = "99% of Gamblers quit before they hit big, :P"
+
     CSS = """
-    Screen {
+    Screen, SettingsScreen {
         align: center middle;
     }
     #main {
@@ -232,34 +234,24 @@ class PIDRouletteApp(App):
         padding: 0 1;
         content-align: center middle;
     }
+    #settings_hint, #prompt, #counter, #footer { width: 100%; }
+    #settings_hint, #counter, #footer { height: 1; }
+    #prompt, #counter, #footer { content-align: center middle; }
     #settings_hint {
-        width: 100%;
-        height: 1;
         content-align: left middle;
         color: #94a3b8;
     }
     #prompt {
-        width: 100%;
         height: 3;
-        content-align: center middle;
         color: #94a3b8;
         padding-top: 1;
     }
     #counter {
-        width: 100%;
-        height: 1;
-        content-align: center middle;
         color: #64748b;
     }
     #footer {
-        width: 100%;
-        height: 1;
-        content-align: center middle;
         color: #334155;
         text-style: italic;
-    }
-    SettingsScreen {
-        align: center middle;
     }
     #settings_container {
         width: 40;
@@ -267,14 +259,8 @@ class PIDRouletteApp(App):
         border: round #475569;
         border-title-align: center;
     }
-    #settings_title {
-        text-align: center;
-        padding-bottom: 1;
-    }
-    #settings_footer {
-        text-align: center;
-        padding-top: 1;
-    }
+    #settings_title { text-align: center; padding-bottom: 1; }
+    #settings_footer { text-align: center; padding-top: 1; }
     """
 
     BINDINGS = [
@@ -285,15 +271,23 @@ class PIDRouletteApp(App):
 
     kill_enabled = True
 
+    PROMPTS = {
+        "idle":          "[#94a3b8]hit space to spin the wheel[/]",
+        "spinning":      "[#64748b]spinning...[/]",
+        "landed_pause":  "",
+        "landed":        "",
+        "spin_again":    "[#94a3b8]another round? (space)[/]",
+    }
+
     def compose(self) -> ComposeResult:
         self.proc_list = ProcessList()
         yield Container(
             Vertical(
                 Static('[#94a3b8] [#b54747]"s"[/#b54747]ettings[/]', id="settings_hint"),
                 self.proc_list,
-                Static("[#94a3b8]hit space to spin the wheel~[/]", id="prompt"),
+                Static(self.PROMPTS["idle"], id="prompt"),
                 Static("you've spun 0 times!", id="counter"),
-                Static("99% of Gamblers quit before they hit big, :P", id="footer"),
+                Static(self.FOOTER_TEXT, id="footer"),
                 id="main_vertical",
             ),
             id="main",
@@ -301,35 +295,23 @@ class PIDRouletteApp(App):
 
     def on_mount(self) -> None:
         self._update_ui_state("idle")
-        footer = self.query_one("#footer", Static)
-        if sys.platform.startswith("linux"):
-            footer.update("run with [bold]sudo[/] to kill root processes too · 99% of Gamblers quit before they hit big, :P" if os.geteuid() != 0 else "99% of Gamblers quit before they hit big, :P")
+        if sys.platform.startswith("linux") and os.geteuid() != 0:
+            self.query_one("#footer", Static).update(f"run with [bold]sudo[/] to kill root processes too · {self.FOOTER_TEXT}")
 
     def action_spin(self) -> None:
-        pl = self.proc_list
-        if pl.state not in ("idle", "spin_again"):
-            return
-        pl.start_spin()
+        self.proc_list.start_spin()
 
     def action_settings(self) -> None:
         self.push_screen(SettingsScreen())
 
     def _update_ui_state(self, state: str, countdown: int | None = None) -> None:
-        pl = self.proc_list
         prompt = self.query_one("#prompt", Static)
         counter = self.query_one("#counter", Static)
-        counter.update(f"you've spun {pl.spin_count} times!")
-        if state == "idle":
-            prompt.update("[#94a3b8]hit space to spin the wheel[/]")
-        elif state == "spinning":
-            prompt.update("[#64748b]spinning...[/]")
-        elif state == "landed_pause":
-            prompt.update("")
-        elif state == "landed":
-            n = countdown if countdown is not None else 3
-            prompt.update(f"[#b91c1c]oops. we gotta kill that one in {n}s[/]")
-        elif state == "spin_again":
-            prompt.update("[#94a3b8]another round? (space)[/]")
+        counter.update(f"you've spun {self.proc_list.spin_count} times!")
+        if state == "landed" and countdown is not None:
+            prompt.update(f"[#b91c1c]killing that one in {countdown}s[/]")
+        else:
+            prompt.update(self.PROMPTS.get(state, ""))
 
     def on_state_changed(self, m: StateChanged) -> None:
         self._update_ui_state(m.state)
@@ -341,8 +323,7 @@ class PIDRouletteApp(App):
 def main():
     if sys.platform.startswith("linux") and os.geteuid() != 0:
         os.execvp("sudo", ["sudo", sys.executable] + sys.argv)
-    app = PIDRouletteApp()
-    app.run()
+    PIDRouletteApp().run()
 
 
 if __name__ == "__main__":
