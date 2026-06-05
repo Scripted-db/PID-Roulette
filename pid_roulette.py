@@ -28,41 +28,11 @@ class LandedCountdown(Message):
         super().__init__()
 
 
-def _is_kernel_thread(p: psutil.Process) -> bool:
-    try:
-        if p.ppid() == 2:
-            return True
-        name = (p.name() or "").lower()
-        for prefix in ("kworker", "ksoftirqd", "kcompactd", "kblockd", "migration", "watchdog",
-                       "cpuhp", "rcu_", "scsi_eh", "irq/", "xfs-", "kthrea", "writeback", "bioset"):
-            if name.startswith(prefix):
-                return True
-        return False
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return True
-
-def _is_main_process(p: psutil.Process) -> bool:
-    try:
-        if p.ppid() == 1:
-            return True
-        try:
-            if os.getsid(p.pid) == p.pid:
-                return True
-        except (OSError, ProcessLookupError):
-            pass
-        return False
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return False
-
 def get_processes():
     out = []
-    linux_only = sys.platform.startswith("linux")
     for pid in psutil.pids():
         try:
             p = psutil.Process(pid)
-            if linux_only:
-                if _is_kernel_thread(p) or not _is_main_process(p):
-                    continue
             out.append((pid, p.name() or f"<{pid}>"))
         except psutil.NoSuchProcess:
             continue
